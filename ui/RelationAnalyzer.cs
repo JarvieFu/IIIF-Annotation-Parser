@@ -42,7 +42,7 @@ namespace IIIFRelationAnalyzer
             opt.ServiceBase = args.Length > 4 ? args[4] : "";
             opt.CanvasSize = args.Length > 5 ? args[5] : "";
             string outWarning;
-            string writableOut = Analyzer.EnsureWritableOutputDir(opt.OutDir, out outWarning);
+            string writableOut = Analyzer.EnsureWritableOutputDir(opt.OutDir, Analyzer.OutputLeaf(opt), out outWarning);
             if (writableOut == null)
             {
                 Console.Error.WriteLine("[失败] " + outWarning);
@@ -170,16 +170,47 @@ namespace IIIFRelationAnalyzer
             return m.Groups[1].Value + "/iiif/2/" + m.Groups[2].Value;
         }
 
-        public static string EnsureWritableOutputDir(string preferred, out string warning)
+        public static string OutputLeaf(RunOptions opt)
+        {
+            if (string.IsNullOrWhiteSpace(opt.Json)) return "";
+            try { return Path.GetFileNameWithoutExtension(opt.Json.Trim()); }
+            catch { return ""; }
+        }
+
+        public static string NormalizeOutputDir(string preferred, string leaf)
+        {
+            if (string.IsNullOrWhiteSpace(leaf)) return preferred;
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string baseDir = string.IsNullOrWhiteSpace(preferred)
+                ? Path.Combine(docs, "IIIF关系分析结果")
+                : Path.GetFullPath(preferred.Trim().TrimEnd('\\'));
+            string baseLeaf = Path.GetFileName(baseDir.TrimEnd('\\'));
+            if (string.Equals(baseLeaf, leaf, StringComparison.OrdinalIgnoreCase))
+                return baseDir;
+            return Path.Combine(baseDir, leaf);
+        }
+
+        public static string EnsureWritableOutputDir(string preferred, string leaf, out string warning)
         {
             warning = "";
+            string normalized = NormalizeOutputDir(preferred, leaf);
             List<string> candidates = new List<string>();
-            if (!string.IsNullOrWhiteSpace(preferred)) candidates.Add(preferred.Trim());
+            if (!string.IsNullOrWhiteSpace(normalized)) candidates.Add(normalized);
             string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            if (!string.IsNullOrWhiteSpace(docs)) candidates.Add(Path.Combine(docs, "IIIF关系分析结果"));
+            if (!string.IsNullOrWhiteSpace(docs))
+            {
+                string root = Path.Combine(docs, "IIIF关系分析结果");
+                candidates.Add(string.IsNullOrWhiteSpace(leaf) ? root : Path.Combine(root, leaf));
+            }
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (!string.IsNullOrWhiteSpace(local)) candidates.Add(Path.Combine(local, "IIIF关系分析结果"));
-            candidates.Add(Path.Combine(Path.GetTempPath(), "IIIF关系分析结果"));
+            if (!string.IsNullOrWhiteSpace(local))
+            {
+                string root = Path.Combine(local, "IIIF关系分析结果");
+                candidates.Add(string.IsNullOrWhiteSpace(leaf) ? root : Path.Combine(root, leaf));
+            }
+            candidates.Add(string.IsNullOrWhiteSpace(leaf)
+                ? Path.Combine(Path.GetTempPath(), "IIIF关系分析结果")
+                : Path.Combine(Path.GetTempPath(), "IIIF关系分析结果", leaf));
 
             string lastError = "";
             foreach (string candidate in candidates)
@@ -193,8 +224,8 @@ namespace IIIFRelationAnalyzer
                     File.WriteAllText(probe, "ok", Encoding.UTF8);
                     File.Delete(probe);
                     string chosen = Path.GetFullPath(candidate);
-                    if (!string.IsNullOrWhiteSpace(preferred) &&
-                        !string.Equals(Path.GetFullPath(preferred).TrimEnd('\\'),
+                    if (!string.IsNullOrWhiteSpace(normalized) &&
+                        !string.Equals(Path.GetFullPath(normalized).TrimEnd('\\'),
                                        chosen.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                     {
                         warning = "原输出目录不可写（" + lastError + "），已改用：" + chosen;
@@ -400,7 +431,7 @@ namespace IIIFRelationAnalyzer
             }
 
             string outWarning;
-            string writableOut = EnsureWritableOutputDir(opt.OutDir, out outWarning);
+            string writableOut = EnsureWritableOutputDir(opt.OutDir, OutputLeaf(opt), out outWarning);
             if (writableOut == null)
             {
                 report.AppendLine("[失败] 输出目录不可写：" + outWarning);
@@ -568,7 +599,7 @@ namespace IIIFRelationAnalyzer
                 if (!File.Exists(opt.Json)) throw new Exception("标注 JSON 不存在：" + opt.Json);
                 if (!File.Exists(ScriptPath)) throw new Exception("找不到分析内核：" + ScriptPath);
                 string outWarning;
-                string writableOut = EnsureWritableOutputDir(opt.OutDir, out outWarning);
+                string writableOut = EnsureWritableOutputDir(opt.OutDir, OutputLeaf(opt), out outWarning);
                 if (writableOut == null) throw new Exception(outWarning);
                 opt.OutDir = writableOut;
                 if (!string.IsNullOrWhiteSpace(outWarning)) log("[输出] " + outWarning);
@@ -700,6 +731,7 @@ namespace IIIFRelationAnalyzer
         private Button btnCheck;
         private bool busy = false;
         private bool autoOut = true;
+        private bool suppressOutChange = false;
 
         public MainForm()
         {
@@ -786,7 +818,7 @@ namespace IIIFRelationAnalyzer
 
             grid.Controls.Add(MakeLabel("输出目录"), 0, 3);
             txtOut = MakeText();
-            txtOut.TextChanged += delegate { autoOut = false; };
+            txtOut.TextChanged += delegate { if (!suppressOutChange) autoOut = false; };
             grid.Controls.Add(txtOut, 1, 3);
             Button btnOut = MakeButton("浏览…");
             btnOut.Click += delegate { BrowseOut(); };
@@ -1011,8 +1043,7 @@ namespace IIIFRelationAnalyzer
                 {
                     string stem = Path.GetFileNameWithoutExtension(path);
                     string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-                    txtOut.Text = Path.Combine(docs, "IIIF关系分析结果", stem);
-                    autoOut = true;
+                    SetOutputText(Path.Combine(docs, "IIIF关系分析结果", stem), true);
                 }
                 string manifest = Analyzer.ExtractManifest(path);
                 if (manifest.Length > 0)
@@ -1033,6 +1064,14 @@ namespace IIIFRelationAnalyzer
             {
                 MessageBox.Show(this, ex.Message, "读取 JSON 失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private void SetOutputText(string path, bool auto)
+        {
+            suppressOutChange = true;
+            try { txtOut.Text = path; }
+            finally { suppressOutChange = false; }
+            autoOut = auto;
         }
 
         private void BrowseOut()
@@ -1099,7 +1138,7 @@ namespace IIIFRelationAnalyzer
             string report = await Task.Run(() => Analyzer.SelfCheck(opt));
             if (!string.Equals(opt.OutDir, requestedOut, StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(opt.OutDir))
-                txtOut.Text = opt.OutDir;
+                SetOutputText(opt.OutDir, true);
             AppendLog(report);
             btnSelfCheck.Enabled = true;
             bool ok = !report.Contains("[失败]");
@@ -1151,7 +1190,7 @@ namespace IIIFRelationAnalyzer
             if (!string.Equals(opt.OutDir, requestedOut, StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(opt.OutDir))
             {
-                txtOut.Text = opt.OutDir;
+                SetOutputText(opt.OutDir, true);
                 AppendLog("[输出] 已改用可写目录：" + opt.OutDir);
             }
             busy = false;
