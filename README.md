@@ -1,0 +1,224 @@
+# IIIF Annotation Parser & Relation Analyzer
+
+> **版本：v0.5.0**（GUI v0.5.0）
+>
+> 面向 IIIF / SAS 标注的**解析、区域 URL、视觉关系分析**工具集。与 `IIIF Service Workbench`（服务控制台）分开维护：本目录只处理“标注数据”，不负责启动图像服务或 SAS。
+
+![IIIF 标注关系分析器](ui/relation-preview.png)
+
+## 功能
+
+- **标注解析**：兼容 OA v2 `sc:AnnotationList`、W3C v3 `AnnotationPage` / `AnnotationCollection`、单条 `Annotation`、`parsed.json`、`annotations.csv`。
+- **区域 URL**：为每条标注生成 IIIF Image API 区域 URL、检查 HTTP 状态、生成 ContentState 与裁切图。
+- **视觉关系**：按 `xywh` 计算两个独立维度——拓扑（包含 / 交叉 / 相接 / 邻近 / 重合）与方位（上 / 下 / 左 / 右 / 左上 / 右上 / 左下 / 右下），输出 JSON、中文关系表 CSV、机器边表 CSV、Markdown、交互 HTML、PNG。
+- **图形界面**：`IIIF标注关系分析器.exe` 选择标注 JSON → 校验运行中的 IIIF 图像服务 → 一键生成 HTML / PNG / CSV。
+
+## 目录结构
+
+```text
+IIIF Annotation Parser/
+├─ annotation_relations.py       # 关系分析内核
+├─ parse_annotation_list.py      # 标注解析（关系分析的上游）
+├─ annotation_image_urls.py      # 区域 URL / ContentState / 裁切图
+├─ IIIF标注关系分析器.exe        # 关系分析 GUI（C# WinForms）
+├─ build-relation.ps1            # 重编译 GUI
+├─ sign-relation.ps1             # 给 GUI 签名
+├─ deploy-relation.ps1           # 复制 GUI 到「文档」普通目录
+├─ ui/
+│  ├─ RelationAnalyzer.cs
+│  ├─ relation.manifest
+│  ├─ relation-preview.png
+│  └─ app.ico
+└─ README.md
+```
+
+## 环境要求
+
+| 组件 | 要求 | 用途 |
+|---|---|---|
+| Windows | 10 / 11 x64 | GUI 与脚本 |
+| Python | 3.10+ | 三个 Python 脚本 |
+| Pillow | 10+（建议 12.x） | PNG 覆盖图、裁切图、关系图 |
+
+GUI 本身不含 Python 解释器，调用本目录的 `annotation_relations.py`；因此 exe 必须与两个 `.py` 同目录。若只使用命令行，不需要 GUI。
+
+## 快速开始
+
+### 1. 解析标注
+
+```powershell
+python parse_annotation_list.py annotations.json `
+  --json parsed.json --csv annotations.csv --md annotations.md --html overlay.html
+```
+
+可选 `--image` 指定底图生成 PNG 覆盖图；`--no-fetch` 跳过 Manifest 访问。
+
+### 2. 生成区域 URL / 裁切图
+
+```powershell
+python annotation_image_urls.py annotations.csv `
+  --image-service "http://localhost:8182/iiif/2/<id>" `
+  --out urls.csv --crops crops
+```
+
+### 3. 分析视觉关系
+
+```powershell
+python annotation_relations.py annotations.json `
+  --no-fetch --canvas-size 6674x720 `
+  --image-service "http://localhost:8182/iiif/2/<id>" `
+  --outdir relations
+```
+
+或使用本地底图：
+
+```powershell
+python annotation_relations.py annotations.json --image scroll.png --outdir relations
+```
+
+`--image-service` 默认自动选图：小图用原图（如本地高清卷），大图取 2000px 宽缩放图（避免托管服务整幅大图超时）；也可用 `--image-width N` 强制宽度，`-1` 表示 full/max。
+
+自测几何实现：
+
+```powershell
+python annotation_relations.py --self-test
+```
+
+### 4. 图形界面
+
+1. 先启动 IIIF 图像服务（默认 8182，属于 `IIIF Service Workbench`）；
+2. 双击 `IIIF标注关系分析器.exe`；
+3. 选择标注 JSON，程序自动读出 Manifest URL；本地服务从 URL 推导图像服务，托管服务（如 Internet Archive）读取 Manifest 的 `resource.service.@id` 自动填入；
+4. 点【检测】确认服务在线；
+5. 可先点【运行环境自检】检查 Python/Pillow、内核文件、输出目录与 IIIF 服务；
+6. 点【开始分析】。
+
+默认输出到「文档\IIIF关系分析结果\<文件名>\」：
+
+| 文件 | 内容 |
+|---|---|
+| `*.relations.html` | 交互关系图（缩放、过滤、悬停高亮、包含树、方位列表） |
+| `*.relations.png` | 静态出版图（底图从图像服务获取） |
+| `*.relations.csv` | 中文长表：`关系维度`（拓扑/方位）、关系、标注项1/2、xywh、URL、方位/反向方位 |
+| `*.relations.json` | 完整结构：标注、`topology`（拓扑）、`directions`（方位）、树、统计、参数 |
+| `*.relations.md` | 中文分析报告 |
+| `*.relations.machine.csv` | 英文列名边表（pandas / Gephi） |
+
+> 程序**不启动**图像服务，只检测；服务离线时拒绝分析，避免误连非本机 IIIF。
+
+> GUI 的 HTTP 探测由 Python 执行，会继承系统/环境代理；访问 Internet Archive 等托管服务时请确认代理可用。PNG 默认按图像大小自动选图：小图原图、大图 2000px 宽，可用 `--image-width` 覆盖。
+
+> 界面最下方右下角保留 `Design by FuJiawei`。
+
+## 关系模型（拓扑 + 方位）
+
+| 关系 | 判定 | 方向 |
+|---|---|---|
+| 包含 `contains` | 子框落在父框内的面积 ≥ 1 − 容差（默认 0.5%） | 父 → 子 |
+| 交叉 `overlaps` | 两框内部交集 > 0，且不构成包含 | 对称 |
+| 相接 `touches` | 边界接触、内部不重叠（间距 ≤ 0.5 px） | 对称 |
+| 邻近 `near` | 边框最近间距 **与** 几何中心距同时 ≤ 各自阈值 | 对称 |
+| 重合 `same` | IoU ≥ 99.5% 且面积近似相等 | 默认不输出，`--include-same` 开启 |
+
+拓扑优先级：重合 > 包含 > 交叉 > 相接 > 邻近；每对标注至多一条拓扑关系。包含关系输出所有祖先对，包含树只保留直接父框。
+
+**方位关系**是独立维度，不与拓扑绑定。在默认截断范围内的每对标注输出一条“A 位于 B 的哪个方向”的八方位（A 为标注项1，B 为标注项2）：
+
+| 方位类型 | 中文 | 中心向量（A − B） |
+|---|---|---|
+| `above` | 上 | dy < 0 |
+| `below` | 下 | dy > 0 |
+| `left` | 左 | dx < 0 |
+| `right` | 右 | dx > 0 |
+| `above-left` | 左上 | dx < 0, dy < 0 |
+| `above-right` | 右上 | dx > 0, dy < 0 |
+| `below-left` | 左下 | dx < 0, dy > 0 |
+| `below-right` | 右下 | dx > 0, dy > 0 |
+
+每条方位关系同时给出 `inverse`（反向方位），例如 A 相对 B 为 `below-right`，则 B 相对 A 为 `above-left`。中心重合时无法确定八方位，不输出。
+
+默认只提取**中心距 ≤ 8 × 较小框等效边长**的方位关系；更远的标注对不输出方位（例如两幅独立画面中的人物）。可用 `--direction-max-rel` 调整相对上限，`--direction-max-center` 设置绝对像素上限（0=不限）。被略过的对数写入 `summary.directions_skipped`。
+
+夹角以 `+x` 为 0°、y 轴向下，顺时针计算（0°=右、90°=下、180°=左、270°=上）；向量方向为 A 的中心减去 B 的中心。
+
+参数：
+
+| 参数 | 默认 | 含义 |
+|---|---|---|
+| `--contain-tol` | 0.005 | 允许落在父框外的面积比例 |
+| `--near-rel` | 0.35 | 边框间距阈值：max(near_px, 0.35 × 较小框等效边长) |
+| `--near-center-rel` | 2.5 | 中心距阈值：max(near_px, 2.5 × 较小框等效边长) |
+| `--near-px` | 8 | 两个距离指标共用的绝对下限（px） |
+| `--direction-max-rel` | 8 | 方位关系中心距上限（×较小框等效边长；0=不限） |
+| `--direction-max-center` | 0 | 方位关系中心距绝对上限（px；0=不限） |
+| `--touch-tol` | 0.5 | 相接容差（px） |
+| `--include-same` | 关 | 输出重合（重复框） |
+
+距离同时记录两个指标：**边框最近间距 gap**（两矩形边界的欧氏空隙）与**几何中心距 center**（两矩形中心点的欧氏距离）。邻近必须同时满足 gap 与 center 的阈值：这样中心近但边框远的包含/大框、以及边框近但中心远的长条框都不会被误判为邻近。
+
+阈值是研究口径，论文中应报告实际取值并做敏感性检查。方位关系默认只输出中心距不超过 8×较小框等效边长的标注对，远距对计入 `directions_skipped`。
+
+## GUI 部署与重编译
+
+GUI 需要 Python 3.10+ 与 Pillow，且必须与 `annotation_relations.py`、`parse_annotation_list.py` 同目录。
+
+**推荐部署**：运行 `deploy-relation.ps1`，把 exe 与两个 `.py` 复制到「文档」等普通目录，再运行 exe。不要直接在 DSH 工作区目录里双击：工作区文件带 Low Mandatory Level 完整性标签，资源管理器/安全软件可能要求管理员权限；复制到普通目录即可避免。
+
+也可以用：
+
+```powershell
+.\deploy-relation.ps1
+```
+
+重编译并签名：
+
+```powershell
+.\build-relation.ps1
+```
+
+## 输入格式
+
+| 输入 | 说明 |
+|---|---|
+| `sc:AnnotationList` | Open Annotation / IIIF Presentation 2，SAS 导出格式 |
+| `AnnotationPage` / `AnnotationCollection` | W3C Web Annotation（v3），支持内联分页与远程 page |
+| `parsed.json` | `parse_annotation_list.py` 的记录数组 |
+| `annotations.csv` | `parse_annotation_list.py` 的中文表头 CSV |
+| `*.relations.json` | 本工具自己的 JSON（重建标注并重算关系） |
+
+关系计算只用画布坐标 `xywh`，不依赖 `info.json`；换高清图后关系结论不变。Manifest / 图像服务只用于取底图与可视化。
+
+## 已知限制
+
+- 只处理轴对齐矩形；SVG 选择器取路径包围盒，旋转/异形框会偏大。
+- 一次处理一个文件；跨画布只分组、不聚合。
+- PNG 只画第一个画布。
+- 反复制框（IoU ≥ 99.5%）默认归为“重合”且不输出；查重复用 `--include-same`。
+- 关系是几何判断，不含语义；“榜题紧挨人物”是否构成图像志关系需研究者解释。
+- 邻近阈值不是客观常数；默认 0.35 只适用于本项目两组样本，换材料请重新校准。
+
+## 与工作台的关系
+
+- 本目录：标注解析、区域 URL、关系分析、GUI。
+- `https://github.com/JarvieFu/IIIF-Service-Workbench`：Image API / Presentation 发布服务、SAS 标注服务、图形控制台。
+- 关系分析的 PNG 底图由工作台的 8182 图像服务提供；先启动服务，再运行 GUI。
+
+工作台说明见 [IIIF Service Workbench](https://github.com/JarvieFu/IIIF-Service-Workbench)。
+
+## 致谢
+
+感谢 **Pillow** 提供图像处理；感谢 **IIIF Consortium** 的 Image API / Presentation API 规范；感谢 **Glen Robson** 与 **National Library of Wales** 维护 SimpleAnnotationServer，使 SAS 标注数据可用。
+
+
+## 声明
+
+本项目在代码实现、调试与文档整理方面得到 **DeepSeek Harness** 提供的支持。
+
+本项目的解析与关系分析代码由 **FuJiawei** 设计/维护。
+
+## 许可证
+
+本项目自写部分（`parse_annotation_list.py`、`annotation_image_urls.py`、`annotation_relations.py`、WinForms 控制台源码与构建脚本）采用 **MIT License**，见 [LICENSE](LICENSE)。
+
+第三方组件遵循各自许可证：[Pillow](https://python-pillow.org/)（HPND）、[SimpleAnnotationServer](https://github.com/glenrobson/SimpleAnnotationServer)（Apache-2.0，仅作为数据来源对接，不随本仓库分发）。
+
