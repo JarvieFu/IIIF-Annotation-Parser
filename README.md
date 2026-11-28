@@ -51,7 +51,7 @@ python parse_annotation_list.py annotations.json `
   --json parsed.json --csv annotations.csv --md annotations.md --html overlay.html
 ```
 
-可选 `--image` 指定底图生成 PNG 覆盖图；`--no-fetch` 跳过 Manifest 访问。
+可选 `--image` 指定底图生成 PNG 覆盖图；`--no-fetch` 跳过 Manifest 访问。HTML 默认把底图复制到输出目录（`--html-image copy`），不会依赖远程 URL。
 
 ### 2. 生成区域 URL / 裁切图
 
@@ -100,7 +100,8 @@ python annotation_relations.py --self-test
 
 | 文件 | 内容 |
 |---|---|
-| `*.relations.html` | 交互关系图（缩放、过滤、悬停高亮、包含树、方位列表；过滤栏随「拓扑 / 方位」标签页切换） |
+| `*.relations.html` | 交互关系图；底图默认复制为同目录 `*.canvas.jpg`，HTML 用相对路径引用；顶部「隐藏底图」可隐藏/显示底图 |
+| `*.canvas.jpg` | HTML 用底图副本（默认 `--html-image copy`；多画布为 `*.canvas-1.jpg` 等） |
 | `*.relations.png` | 静态出版图（底图从图像服务获取） |
 | `*.relations.csv` | 中文长表：`关系维度`（拓扑/方位）、关系、标注项1/2、xywh、URL、方位/反向方位 |
 | `*.relations.json` | 完整结构：标注、`topology`（拓扑）、`directions`（方位）、树、统计、参数 |

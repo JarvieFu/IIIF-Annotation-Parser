@@ -1243,6 +1243,17 @@ def image_data_uri(source: str, max_width=2400, quality=82):
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def copy_image_for_html(source: str, dest: str, max_width=2400, quality=90):
+    """把 HTML 底图复制/下载到输出目录，返回相对文件名。"""
+    from PIL import Image
+    img = open_image(source).convert("RGB")
+    if max_width and img.width > max_width:
+        h = max(1, round(img.height * max_width / img.width))
+        img = img.resize((max_width, h), Image.LANCZOS)
+    img.save(dest, format="JPEG", quality=quality, optimize=True)
+    return os.path.basename(dest)
+
+
 # --------------------------------------------------------------------------
 # 输出：PNG
 # --------------------------------------------------------------------------
@@ -1542,6 +1553,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .toolbar button:hover { background:#f4f0e8; }
   .toolbar .hint { font-size:11px; color:var(--muted); margin-left:auto; }
   .toolbar select { font:inherit; font-size:12px; padding:3px 6px; max-width:280px; }
+  .toolbar label.bg-toggle { display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer; user-select:none; }
+  .toolbar label.bg-toggle input { accent-color:var(--accent); }
   .canvas-wrap { position:relative; background:
       repeating-conic-gradient(#efeae1 0% 25%, #f7f4ef 0% 50%) 50% / 18px 18px; }
   svg#stage { display:block; width:100%; height:min(66vh, 760px); background:transparent;
@@ -1627,6 +1640,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <button id="btn-all">整幅</button>
       <button id="btn-in">＋</button>
       <button id="btn-out">－</button>
+      <label class="bg-toggle" title="隐藏/显示底图，标注和关系不受影响"><input type="checkbox" id="hide-bg">隐藏底图</label>
       <select id="canvas-select" title="切换画布"></select>
       <span class="hint">滚轮缩放 · 拖动平移 · 悬停标注高亮关系</span>
     </div>
@@ -1689,6 +1703,7 @@ let gi = 0, view = {x:0,y:0,w:100,h:100}, selected = null, pinned = null;
 
 const svg = document.getElementById('stage');
 const imageEl = document.getElementById('base-image');
+const hideBgEl = document.getElementById('hide-bg');
 const linksG = document.getElementById('links');
 const boxesG = document.getElementById('boxes');
 const labelsG = document.getElementById('labels');
@@ -1761,6 +1776,11 @@ function layoutLabels(){
     occ.push([best[0], best[1], best[0] + bw, best[1] + bh]);
   }
 }
+function applyBackgroundVisibility(){
+  const g = group();
+  imageEl.style.display = (!hideBgEl.checked && g.image) ? '' : 'none';
+}
+
 function fitAll(){
   const g = group();
   setView({x:0, y:0, w:g.width || 1000, h:g.height || 1000});
@@ -1780,7 +1800,7 @@ function build(){
   imageEl.setAttribute('href', g.image || '');
   imageEl.setAttribute('width', g.width || 1);
   imageEl.setAttribute('height', g.height || 1);
-  imageEl.style.display = g.image ? '' : 'none';
+  applyBackgroundVisibility();
   boxesG.innerHTML = ''; linksG.innerHTML = ''; labelsG.innerHTML = '';
 
   g.topology.forEach((r, i) => drawRelation(r, i));
@@ -2115,6 +2135,7 @@ function initUi(){
     });
   });
 
+  hideBgEl.addEventListener('change', applyBackgroundVisibility);
   document.getElementById('btn-fit').addEventListener('click', fitContent);
   document.getElementById('btn-all').addEventListener('click', fitAll);
   document.getElementById('btn-in').addEventListener('click', () => zoomAt(0.8, view.x + view.w/2, view.y + view.h/2));
@@ -2191,9 +2212,12 @@ initUi();
 """
 
 
-def write_html(result, path, title, subtitle, image_mode="preview", max_width=2400):
+def write_html(result, path, title, subtitle, image_mode="copy", max_width=2400):
     payload = copy.deepcopy(result)
-    for g in payload["canvases"]:
+    out_dir = os.path.dirname(os.path.abspath(path))
+    stem = os.path.splitext(os.path.basename(path))[0]
+    counts = len(payload["canvases"])
+    for idx, g in enumerate(payload["canvases"], 1):
         if not g.get("image"):
             continue
         if image_mode == "none":
@@ -2202,6 +2226,16 @@ def write_html(result, path, title, subtitle, image_mode="preview", max_width=24
         if image_mode == "url":
             if not re.match(r"^https?://", g["image"]):
                 g["image"] = None
+            continue
+        if image_mode == "copy":
+            suffix = "" if counts == 1 else f"-{idx}"
+            filename = f"{stem}.canvas{suffix}.jpg"
+            try:
+                copy_image_for_html(g["image"], os.path.join(out_dir, filename),
+                                    max_width=max_width)
+                g["image"] = filename
+            except Exception as exc:  # noqa: BLE001
+                g["image_error"] = str(exc)
             continue
         if image_mode == "embed" or not re.match(r"^https?://", g["image"]):
             try:
@@ -2352,8 +2386,8 @@ def main(argv=None):
     parser.add_argument("--include-same", action="store_true", help="输出重合（重复框）关系")
     parser.add_argument("--no-fetch", action="store_true", help="不访问 Manifest")
     parser.add_argument("--title", default="IIIF 标注视觉关系图", help="HTML/PNG 标题")
-    parser.add_argument("--html-image", choices=["preview", "embed", "url", "none"],
-                        default="preview", help="HTML 底图处理方式（默认内嵌预览图）")
+    parser.add_argument("--html-image", choices=["copy", "preview", "embed", "url", "none"],
+                        default="copy", help="HTML 底图处理方式（默认复制到输出目录并用相对路径）")
     parser.add_argument("--max-embed-width", type=int, default=2400, help="内嵌预览图最大宽度")
     parser.add_argument("--png-crop", default="auto", help="PNG 裁切：auto / full / x,y,w,h")
     parser.add_argument("--png-width", type=int, default=2200, help="PNG 最大宽度")
