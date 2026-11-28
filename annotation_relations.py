@@ -12,7 +12,7 @@ annotation_relations.py — IIIF 标注视觉关系分析器
   邻近 near      既无包含/交叉/相接，且边框间距与中心距同时小于阈值
   重合 same       几乎完全相同的两个框（重复标注）
 
-  方位 direction  独立维度：A→B 的上/下/左/右/左上/右上/左下/右下，附反向
+  方位 direction  独立维度：每对输出 A→B 与 B→A 两条有向记录（上/下/左/右/左上/右上/左下/右下）
 
 输入兼容：
   1. sc:AnnotationList（Open Annotation / Presentation 2，SAS 导出）
@@ -687,7 +687,7 @@ def build_group(uri, records, cfg: Config, canvas_size=None):
             rel["dimension"] = "topology"
             relations.append(rel)
 
-    # 方位关系：与拓扑关系正交，每对标注一条 A→B 的方位（附反向）
+    # 方位关系：与拓扑关系正交，每对标注输出 A→B 与 B→A 两条有向记录
     directions = []
     undefined_directions = 0
     skipped_directions = 0
@@ -716,7 +716,7 @@ def build_group(uri, records, cfg: Config, canvas_size=None):
             if too_far:
                 skipped_directions += 1
                 continue
-            directions.append({
+            base = {
                 "dimension": "direction",
                 "pair_id": f"{a['index']}-{b['index']}",
                 "a": a["index"],
@@ -734,7 +734,22 @@ def build_group(uri, records, cfg: Config, canvas_size=None):
                 "center_distance": round(center_distance, 2),
                 "normalized_gap": round(gap / ref, 4) if ref > 0 else 0.0,
                 "normalized_center": round(center_distance / ref, 4) if ref > 0 else 0.0,
+            }
+            reverse = dict(base)
+            reverse.update({
+                "a": b["index"],
+                "b": a["index"],
+                "a_label": item_by_index[b["index"]]["label"],
+                "b_label": item_by_index[a["index"]]["label"],
+                "relation": DIR_INVERSE[d],
+                "relation_cn": DIR_CN[DIR_INVERSE[d]],
+                "inverse": d,
+                "inverse_cn": DIR_CN[d],
+                "center_dx": round(-center_dx, 2),
+                "center_dy": round(-center_dy, 2),
+                "angle_deg": round((angle + 180.0) % 360.0, 1),
             })
+            directions.extend([base, reverse])
             direction_degree[a["index"]] += 1
             direction_degree[b["index"]] += 1
     for it in items:
@@ -809,6 +824,7 @@ def build_group(uri, records, cfg: Config, canvas_size=None):
         "topology": len(relations),
         "by_topology": counts,
         "directions": len(directions),
+        "direction_pairs": len(directions) // 2,
         "directions_skipped": skipped_directions,
         "by_direction": direction_counts,
         "undefined_directions": undefined_directions,
@@ -902,6 +918,7 @@ def analyze(records, cfg: Config, canvas_size=None):
             "topology": sum(g["summary"]["topology"] for g in canvases),
             "by_topology": totals,
             "directions": sum(g["summary"]["directions"] for g in canvases),
+            "direction_pairs": sum(g["summary"].get("direction_pairs", 0) for g in canvases),
             "directions_skipped": sum(g["summary"].get("directions_skipped", 0) for g in canvases),
             "by_direction": direction_totals,
         },
@@ -1111,7 +1128,7 @@ def write_markdown(result, path, source):
     lines.append("")
     lines.append("**方位关系**是独立维度，不与拓扑关系绑定：输出“标注 A 位于标注 B 的哪个方向”，"
                  "按 A 与 B 的中心向量给出上 / 下 / 左 / 右 / 左上 / 右上 / 左下 / 右下，"
-                 "并附反向方位；每对标注一条。中心重合时无法确定八方位，不输出。")
+                 "并附反向方位；每对标注输出两条有向记录。中心重合时无法确定八方位，不输出。")
     lines.append("")
     lines.append("距离同时记录两个指标：边框最近间距 gap = √(gdx²+gdy²)（gdx、gdy 为两框在 x、y 方向的空隙），"
                  "以及几何中心距 center = √(cdx²+cdy²)（cdx、cdy 为中心坐标差）；"
@@ -1208,7 +1225,7 @@ def write_markdown(result, path, source):
                  "关系计算与画布/图像比例无关，因此不依赖 `info.json`。")
     lines.append("- 每个画布单独计算，不跨画布配对；无 `xywh` 的标注被跳过。")
     lines.append("- 拓扑关系优先级：重合 > 包含 > 交叉 > 相接 > 邻近；每对标注至多输出一条拓扑关系。")
-    lines.append("- 方位关系独立于拓扑关系，每对标注输出一条 A→B 八方位，并附反向方位；中心重合时不输出。中心距超过方位截断阈值（默认 8×较小框等效边长）的远距对不输出方位。")
+    lines.append("- 方位关系独立于拓扑关系，每对标注输出 A→B 与 B→A 两条有向八方位；中心重合时不输出。中心距超过方位截断阈值（默认 8×较小框等效边长）的远距对不输出方位。")
     lines.append("- JSON/CSV 均为长表：拓扑与方位用 `dimension` / `关系维度` 区分；CSV 可直接进 pandas / Gephi。")
     lines.append("")
     lines.append("```powershell")
@@ -1599,6 +1616,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .filters { display:flex; gap:10px; flex-wrap:wrap; padding:8px 10px;
              border-bottom:1px solid var(--line); font-size:12px; }
   .filters label { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
+  .filters label.filter-all { font-weight:650; padding-right:7px; margin-right:2px; border-right:1px solid var(--line); }
   .filters input { accent-color:var(--accent); }
   .group-title { font-size:11px; color:var(--muted); text-transform:uppercase;
                  letter-spacing:.06em; margin:9px 0 5px; display:flex;
@@ -1701,6 +1719,8 @@ const DIR_ORDER = ['above','below','left','right','above-left','above-right','be
 let activeTab = 'relations';
 const topoFilter = new Set(REL_ORDER.filter(t => t !== 'same'));
 const dirFilter = new Set(DIR_ORDER);
+let topoMasterOff = false;
+let dirMasterOff = false;
 const KIND_COLOR = {transcription:'#2f7fd8', person:'#2e9e5b', thing:'#d9822b', other:'#8e44ad'};
 const DIR_CN = {right:'右','below-right':'右下',below:'下','below-left':'左下',left:'左','above-left':'左上',above:'上','above-right':'右上',same:'重合'};
 const NS = 'http://www.w3.org/2000/svg';
@@ -1863,6 +1883,7 @@ function updateStats(){
     ['', s.annotations, '标注'],
     ['', s.topology, '拓扑关系'],
     ['', s.directions, '方位关系'],
+    ['', s.direction_pairs || 0, '方位对数'],
     ['', s.directions_skipped || 0, '方位略过'],
     ['c-contains', s.by_topology.contains, '包含'],
     ['c-overlaps', s.by_topology.overlaps, '交叉'],
@@ -1971,7 +1992,8 @@ function buildHelp(){
       <p><b>相接</b>：内部不重叠，但最小间距 ≤ ${p.touch_tol} px。</p>
       <p><b>邻近</b>：边框最近间距 ≤ max(${p.near_px} px, ${p.near_rel} × 等效边长) <b>且</b> 几何中心距 ≤ max(${p.near_px} px, ${p.near_center_rel} × 等效边长)。等效边长 = min(√面积A, √面积B)。</p>
       <p><b>关系优先级</b>：重合 &gt; 包含 &gt; 交叉 &gt; 相接 &gt; 邻近；每对标注至多一条拓扑关系。</p>
-      <p><b>方位关系</b>独立于拓扑关系：输出“标注 A 位于标注 B 的哪个方向”（上 / 下 / 左 / 右 / 左上 / 右上 / 左下 / 右下），并附反向方位。中心距超过方位截断阈值的远距对不输出。</p>
+      <p><b>方位关系</b>独立于拓扑关系：对每对标注输出 A→B 与 B→A 两条有向记录（上 / 下 / 左 / 右 / 左上 / 右上 / 左下 / 右下），并附反向方位。中心距超过方位截断阈值的远距对不输出。</p>
+      <p><b>过滤</b>：拓扑 / 方位过滤栏最左为「全选/全不选」；勾选后所有关系类型选中，任一子项变化会自动取消全选，手动取消主开关则清空所有子项。</p>
       <p>距离同时记录两个指标：边框最近间距 gap = √(gdx²+gdy²)，几何中心距 center = √(cdx²+cdy²)；两者分别归一化到等效边长。</p>
       <p>生成时间：${escapeHtml(P.generated_at)} · 工具 v${escapeHtml(P.version)}</p>
     </div>`;
@@ -2098,21 +2120,45 @@ function renderFilters(tab){
   if (!filters) return;
   if (tab === 'relations'){
     filters.style.display = '';
-    filters.innerHTML = REL_ORDER.map(t =>
-      `<label><input type="checkbox" data-filter-type="${t}" ${topoFilter.has(t) ? 'checked' : ''}>${REL_CN[t]}</label>`).join('');
-    filters.querySelectorAll('input').forEach(c => c.addEventListener('change', () => {
+    const allChecked = !topoMasterOff && REL_ORDER.every(t => topoFilter.has(t));
+    filters.innerHTML = `<label class="filter-all"><input type="checkbox" id="filter-all" ${allChecked ? 'checked' : ''}>全选/全不选</label>` +
+      REL_ORDER.map(t =>
+        `<label><input type="checkbox" data-filter-type="${t}" ${topoFilter.has(t) ? 'checked' : ''}>${REL_CN[t]}</label>`).join('');
+    const master = document.getElementById('filter-all');
+    master.addEventListener('change', () => {
+      const on = master.checked;
+      REL_ORDER.forEach(t => on ? topoFilter.add(t) : topoFilter.delete(t));
+      topoMasterOff = false;
+      filters.querySelectorAll('input[data-filter-type]').forEach(c => { c.checked = on; });
+      applyFilters();
+    });
+    filters.querySelectorAll('input[data-filter-type]').forEach(c => c.addEventListener('change', () => {
       if (c.checked) topoFilter.add(c.dataset.filterType);
       else topoFilter.delete(c.dataset.filterType);
+      topoMasterOff = true;
+      master.checked = false;
       applyFilters();
     }));
     applyFilters();
   } else if (tab === 'directions'){
     filters.style.display = '';
-    filters.innerHTML = DIR_ORDER.map(t =>
-      `<label><input type="checkbox" data-filter-type="${t}" ${dirFilter.has(t) ? 'checked' : ''}>${DIR_CN[t]}</label>`).join('');
-    filters.querySelectorAll('input').forEach(c => c.addEventListener('change', () => {
+    const allChecked = !dirMasterOff && DIR_ORDER.every(t => dirFilter.has(t));
+    filters.innerHTML = `<label class="filter-all"><input type="checkbox" id="filter-all" ${allChecked ? 'checked' : ''}>全选/全不选</label>` +
+      DIR_ORDER.map(t =>
+        `<label><input type="checkbox" data-filter-type="${t}" ${dirFilter.has(t) ? 'checked' : ''}>${DIR_CN[t]}</label>`).join('');
+    const master = document.getElementById('filter-all');
+    master.addEventListener('change', () => {
+      const on = master.checked;
+      DIR_ORDER.forEach(t => on ? dirFilter.add(t) : dirFilter.delete(t));
+      dirMasterOff = false;
+      filters.querySelectorAll('input[data-filter-type]').forEach(c => { c.checked = on; });
+      applyDirectionFilters();
+    });
+    filters.querySelectorAll('input[data-filter-type]').forEach(c => c.addEventListener('change', () => {
       if (c.checked) dirFilter.add(c.dataset.filterType);
       else dirFilter.delete(c.dataset.filterType);
+      dirMasterOff = true;
+      master.checked = false;
       applyDirectionFilters();
     }));
     applyDirectionFilters();
