@@ -59,7 +59,7 @@ from parse_annotation_list import (  # noqa: E402
     looks_like_annotation,
 )
 
-TOOL_VERSION = "0.5.2"
+TOOL_VERSION = "0.5.3"
 DEFAULT_NEAR_REL = 0.35
 DEFAULT_NEAR_CENTER_REL = 2.5
 DEFAULT_DIRECTION_MAX_REL = 2.5

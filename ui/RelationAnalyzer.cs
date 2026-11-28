@@ -10,8 +10,8 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyInformationalVersion("0.5.2+dev.20261128T2324+0800")]
-[assembly: System.Reflection.AssemblyMetadata("IIIFRelationAnalyzer.DevStamp", "dev-2026-11-28T23:24+08:00")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.5.3+dev.20261129T0130+0800")]
+[assembly: System.Reflection.AssemblyMetadata("IIIFRelationAnalyzer.DevStamp", "dev-2026-11-29T01:30+08:00")]
 
 namespace IIIFRelationAnalyzer
 {
@@ -703,7 +703,7 @@ namespace IIIFRelationAnalyzer
 
         public MainForm()
         {
-            Text = "IIIF 标注关系分析器 v0.5.2";
+            Text = "IIIF 标注关系分析器 v0.5.3";
             Font = new Font("Microsoft YaHei UI", 9F);
             ClientSize = new Size(1000, 820);
             MinimumSize = new Size(960, 740);

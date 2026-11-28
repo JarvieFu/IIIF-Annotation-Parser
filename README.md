@@ -1,6 +1,6 @@
 # IIIF Annotation Parser & Relation Analyzer
 
-> **版本：v0.5.2**（GUI v0.5.2）
+> **版本：v0.5.3**（GUI v0.5.3）
 >
 > 面向 IIIF / SAS 标注的**解析、区域 URL、视觉关系分析**工具集。与 `IIIF Service Workbench`（服务控制台）分开维护：本目录只处理“标注数据”，不负责启动图像服务或 SAS。
 
