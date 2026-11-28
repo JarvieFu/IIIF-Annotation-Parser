@@ -101,7 +101,7 @@ python annotation_relations.py --self-test
 | 文件 | 内容 |
 |---|---|
 | `*.relations.html` | 交互关系图；底图默认复制为同目录 `*.canvas.jpg`，HTML 用相对路径引用；顶部「隐藏底图」可隐藏/显示底图 |
-| `*.canvas.jpg` | HTML 用底图副本（默认 `--html-image copy`；多画布为 `*.canvas-1.jpg` 等） |
+| `*.canvas.jpg` | HTML 用底图副本（默认 `--html-image copy`，最大宽 7680px、最大高 1920px；多画布为 `*.canvas-1.jpg` 等） |
 | `*.relations.png` | 静态出版图（底图从图像服务获取） |
 | `*.relations.csv` | 中文长表：`关系维度`（拓扑/方位）、关系、标注项1/2、xywh、URL、方位/反向方位 |
 | `*.relations.json` | 完整结构：标注、`topology`（拓扑）、`directions`（方位）、树、统计、参数 |

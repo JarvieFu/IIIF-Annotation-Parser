@@ -1243,13 +1243,18 @@ def image_data_uri(source: str, max_width=2400, quality=82):
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def copy_image_for_html(source: str, dest: str, max_width=2400, quality=90):
-    """把 HTML 底图复制/下载到输出目录，返回相对文件名。"""
+def copy_image_for_html(source: str, dest: str, max_width=7680, max_height=1920, quality=90):
+    """把 HTML 底图复制/下载到输出目录（最大宽 7680、最大高 1920），返回相对文件名。"""
     from PIL import Image
     img = open_image(source).convert("RGB")
+    scale = 1.0
     if max_width and img.width > max_width:
-        h = max(1, round(img.height * max_width / img.width))
-        img = img.resize((max_width, h), Image.LANCZOS)
+        scale = min(scale, max_width / img.width)
+    if max_height and img.height > max_height:
+        scale = min(scale, max_height / img.height)
+    if scale < 1.0:
+        img = img.resize((max(1, round(img.width * scale)),
+                          max(1, round(img.height * scale))), Image.LANCZOS)
     img.save(dest, format="JPEG", quality=quality, optimize=True)
     return os.path.basename(dest)
 
@@ -2212,7 +2217,7 @@ initUi();
 """
 
 
-def write_html(result, path, title, subtitle, image_mode="copy", max_width=2400):
+def write_html(result, path, title, subtitle, image_mode="copy", max_width=2400, image_width=7680, image_height=1920):
     payload = copy.deepcopy(result)
     out_dir = os.path.dirname(os.path.abspath(path))
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -2232,7 +2237,7 @@ def write_html(result, path, title, subtitle, image_mode="copy", max_width=2400)
             filename = f"{stem}.canvas{suffix}.jpg"
             try:
                 copy_image_for_html(g["image"], os.path.join(out_dir, filename),
-                                    max_width=max_width)
+                                    max_width=image_width, max_height=image_height)
                 g["image"] = filename
             except Exception as exc:  # noqa: BLE001
                 g["image_error"] = str(exc)
@@ -2388,6 +2393,10 @@ def main(argv=None):
     parser.add_argument("--title", default="IIIF 标注视觉关系图", help="HTML/PNG 标题")
     parser.add_argument("--html-image", choices=["copy", "preview", "embed", "url", "none"],
                         default="copy", help="HTML 底图处理方式（默认复制到输出目录并用相对路径）")
+    parser.add_argument("--html-image-width", type=int, default=7680,
+                        help="HTML 底图副本的最大宽度（像素，默认 7680）")
+    parser.add_argument("--html-image-height", type=int, default=1920,
+                        help="HTML 底图副本的最大高度（像素，默认 1920）")
     parser.add_argument("--max-embed-width", type=int, default=2400, help="内嵌预览图最大宽度")
     parser.add_argument("--png-crop", default="auto", help="PNG 裁切：auto / full / x,y,w,h")
     parser.add_argument("--png-width", type=int, default=2200, help="PNG 最大宽度")
@@ -2509,7 +2518,8 @@ def main(argv=None):
                     f"标注 {t['annotations']} · 拓扑关系 {t['topology']} · "
                     f"方位关系 {t.get('directions', 0)} · {cfg.summary_text()}")
         write_html(result, args.html_out, args.title, subtitle,
-                   image_mode=args.html_image, max_width=args.max_embed_width)
+                   image_mode=args.html_image, max_width=args.max_embed_width,
+                   image_width=args.html_image_width, image_height=args.html_image_height)
     png_failed = False
     if args.png_out:
         try:
