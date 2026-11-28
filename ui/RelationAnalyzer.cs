@@ -10,8 +10,8 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyInformationalVersion("0.5.0+dev.20261122T2024+0800")]
-[assembly: System.Reflection.AssemblyMetadata("IIIFRelationAnalyzer.DevStamp", "dev-2026-11-22T20:24+08:00")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.5.2+dev.20261128T2324+0800")]
+[assembly: System.Reflection.AssemblyMetadata("IIIFRelationAnalyzer.DevStamp", "dev-2026-11-28T23:24+08:00")]
 
 namespace IIIFRelationAnalyzer
 {
@@ -41,7 +41,14 @@ namespace IIIFRelationAnalyzer
             opt.Manifest = args.Length > 3 ? args[3] : "";
             opt.ServiceBase = args.Length > 4 ? args[4] : "";
             opt.CanvasSize = args.Length > 5 ? args[5] : "";
-            Directory.CreateDirectory(opt.OutDir);
+            string outWarning;
+            string writableOut = Analyzer.EnsureWritableOutputDir(opt.OutDir, out outWarning);
+            if (writableOut == null)
+            {
+                Console.Error.WriteLine("[失败] " + outWarning);
+                return 1;
+            }
+            opt.OutDir = writableOut;
             string report = Analyzer.SelfCheck(opt);
             File.WriteAllText(Path.Combine(opt.OutDir, "relation-selfcheck.txt"), report, Encoding.UTF8);
             return report.Contains("[失败]") ? 1 : 0;
@@ -103,6 +110,7 @@ namespace IIIFRelationAnalyzer
         public string CanvasSize = "";
         public string Title = "IIIF 标注视觉关系";
         public double NearRel = 0.35;
+        public double DirectionMaxRel = 2.5;
         public double ContainTol = 0.005;
         public bool IncludeSame = false;
     }
@@ -160,6 +168,46 @@ namespace IIIFRelationAnalyzer
                 RegexOptions.IgnoreCase);
             if (!m.Success) return "";
             return m.Groups[1].Value + "/iiif/2/" + m.Groups[2].Value;
+        }
+
+        public static string EnsureWritableOutputDir(string preferred, out string warning)
+        {
+            warning = "";
+            List<string> candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(preferred)) candidates.Add(preferred.Trim());
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (!string.IsNullOrWhiteSpace(docs)) candidates.Add(Path.Combine(docs, "IIIF关系分析结果"));
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(local)) candidates.Add(Path.Combine(local, "IIIF关系分析结果"));
+            candidates.Add(Path.Combine(Path.GetTempPath(), "IIIF关系分析结果"));
+
+            string lastError = "";
+            foreach (string candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate)) continue;
+                try
+                {
+                    Directory.CreateDirectory(candidate);
+                    string probe = Path.Combine(candidate,
+                        "writable-" + Guid.NewGuid().ToString("N") + ".tmp");
+                    File.WriteAllText(probe, "ok", Encoding.UTF8);
+                    File.Delete(probe);
+                    string chosen = Path.GetFullPath(candidate);
+                    if (!string.IsNullOrWhiteSpace(preferred) &&
+                        !string.Equals(Path.GetFullPath(preferred).TrimEnd('\\'),
+                                       chosen.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        warning = "原输出目录不可写（" + lastError + "），已改用：" + chosen;
+                    }
+                    return chosen;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex.Message;
+                }
+            }
+            warning = "找不到可写输出目录。最后错误：" + lastError;
+            return null;
         }
 
         public static string ServiceInfoUrl(string serviceBase)
@@ -351,26 +399,25 @@ namespace IIIFRelationAnalyzer
                 else { report.AppendLine("[失败] 缺少文件：" + f); failures++; }
             }
 
-            if (string.IsNullOrWhiteSpace(opt.OutDir))
+            string outWarning;
+            string writableOut = EnsureWritableOutputDir(opt.OutDir, out outWarning);
+            if (writableOut == null)
             {
-                report.AppendLine("[失败] 输出目录未设置。");
+                report.AppendLine("[失败] 输出目录不可写：" + outWarning);
                 failures++;
             }
             else
             {
-                try
+                if (!string.IsNullOrWhiteSpace(outWarning))
                 {
-                    Directory.CreateDirectory(opt.OutDir);
-                    string probe = Path.Combine(opt.OutDir, ".selfcheck-" + Guid.NewGuid().ToString("N") + ".tmp");
-                    File.WriteAllText(probe, "ok", Encoding.UTF8);
-                    File.Delete(probe);
-                    report.AppendLine("[通过] 输出目录可写：" + opt.OutDir);
+                    report.AppendLine("[警告] " + outWarning);
+                    opt.OutDir = writableOut;
                 }
-                catch (Exception ex)
+                else
                 {
-                    report.AppendLine("[失败] 输出目录不可写：" + ex.Message);
-                    failures++;
+                    opt.OutDir = writableOut;
                 }
+                report.AppendLine("[通过] 输出目录可写：" + writableOut);
             }
 
             if (!string.IsNullOrWhiteSpace(opt.Json))
@@ -520,7 +567,11 @@ namespace IIIFRelationAnalyzer
             {
                 if (!File.Exists(opt.Json)) throw new Exception("标注 JSON 不存在：" + opt.Json);
                 if (!File.Exists(ScriptPath)) throw new Exception("找不到分析内核：" + ScriptPath);
-                Directory.CreateDirectory(opt.OutDir);
+                string outWarning;
+                string writableOut = EnsureWritableOutputDir(opt.OutDir, out outWarning);
+                if (writableOut == null) throw new Exception(outWarning);
+                opt.OutDir = writableOut;
+                if (!string.IsNullOrWhiteSpace(outWarning)) log("[输出] " + outWarning);
 
                 Availability av = CheckAvailability(opt);
                 result.Mode = av.Mode;
@@ -563,6 +614,7 @@ namespace IIIFRelationAnalyzer
                         args.Append(" --canvas-size ").Append(Q(opt.CanvasSize));
                 }
                 args.Append(" --near-rel ").Append(opt.NearRel.ToString("0.###", CultureInfo.InvariantCulture));
+                args.Append(" --direction-max-rel ").Append(opt.DirectionMaxRel.ToString("0.##", CultureInfo.InvariantCulture));
                 args.Append(" --contain-tol ").Append(opt.ContainTol.ToString("0.####", CultureInfo.InvariantCulture));
                 if (opt.IncludeSame) args.Append(" --include-same");
 
@@ -636,6 +688,7 @@ namespace IIIFRelationAnalyzer
         private TextBox txtOut;
         private TextBox txtCanvas;
         private NumericUpDown numNear;
+        private NumericUpDown numDirection;
         private NumericUpDown numContain;
         private CheckBox chkSame;
         private TextBox txtLog;
@@ -650,7 +703,7 @@ namespace IIIFRelationAnalyzer
 
         public MainForm()
         {
-            Text = "IIIF 标注关系分析器 v0.5.0";
+            Text = "IIIF 标注关系分析器 v0.5.2";
             Font = new Font("Microsoft YaHei UI", 9F);
             ClientSize = new Size(1000, 820);
             MinimumSize = new Size(960, 740);
@@ -673,10 +726,10 @@ namespace IIIFRelationAnalyzer
             root.Padding = new Padding(10);
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 280));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             Controls.Add(root);
 
             TableLayoutPanel head = new TableLayoutPanel();
@@ -760,7 +813,7 @@ namespace IIIFRelationAnalyzer
 
             FlowLayoutPanel flow = new FlowLayoutPanel();
             flow.Dock = DockStyle.Fill;
-            flow.WrapContents = false;
+            flow.WrapContents = true;
             flow.Padding = new Padding(4, 6, 4, 2);
             param.Controls.Add(flow);
 
@@ -775,6 +828,20 @@ namespace IIIFRelationAnalyzer
             numNear.Margin = new Padding(2, 4, 2, 2);
             flow.Controls.Add(numNear);
             flow.Controls.Add(MakeFlowHint("× 较小框等效边长"));
+
+            flow.Controls.Add(MakeFlowLabel("方位截断"));
+            numDirection = new NumericUpDown();
+            numDirection.DecimalPlaces = 2;
+            numDirection.Increment = 0.1M;
+            numDirection.Minimum = 0M;
+            numDirection.Maximum = 20M;
+            numDirection.Value = 2.5M;
+            numDirection.Width = 66;
+            numDirection.Margin = new Padding(2, 4, 2, 2);
+            flow.Controls.Add(numDirection);
+            Label dirHint = MakeFlowHint("× 等效边长");
+            flow.Controls.Add(dirHint);
+            flow.SetFlowBreak(dirHint, true);
 
             flow.Controls.Add(MakeFlowLabel("包含容差"));
             numContain = new NumericUpDown();
@@ -855,7 +922,7 @@ namespace IIIFRelationAnalyzer
             brand.TextAlign = ContentAlignment.MiddleRight;
             brand.ForeColor = Color.FromArgb(125, 120, 112);
             brand.Font = new Font("Segoe UI", 8.25F);
-            brand.Padding = new Padding(0, 0, 12, 0);
+            brand.Padding = new Padding(0, 0, 12, 2);
             root.Controls.Add(brand, 0, 5);
 
             ResumeLayout(false);
@@ -1028,7 +1095,11 @@ namespace IIIFRelationAnalyzer
             btnSelfCheck.Enabled = false;
             SetStatus("自检中…", null);
             RunOptions opt = CurrentOptions();
+            string requestedOut = opt.OutDir;
             string report = await Task.Run(() => Analyzer.SelfCheck(opt));
+            if (!string.Equals(opt.OutDir, requestedOut, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(opt.OutDir))
+                txtOut.Text = opt.OutDir;
             AppendLog(report);
             btnSelfCheck.Enabled = true;
             bool ok = !report.Contains("[失败]");
@@ -1066,6 +1137,7 @@ namespace IIIFRelationAnalyzer
             }
             if (string.IsNullOrWhiteSpace(opt.CanvasSize) && av.Size.Length > 0) opt.CanvasSize = av.Size;
 
+            string requestedOut = opt.OutDir;
             busy = true;
             UpdateButtons(true);
             SetStatus("分析中…", null);
@@ -1076,6 +1148,12 @@ namespace IIIFRelationAnalyzer
             RunResult result = await Task.Run(() => Analyzer.Run(opt,
                 delegate(string line) { BeginInvoke(new Action(delegate { AppendLog(line); })); }));
 
+            if (!string.Equals(opt.OutDir, requestedOut, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(opt.OutDir))
+            {
+                txtOut.Text = opt.OutDir;
+                AppendLog("[输出] 已改用可写目录：" + opt.OutDir);
+            }
             busy = false;
             UpdateButtons(false);
             SetStatus(result.ExitCode == 0 ? "完成" : "失败", result.ExitCode == 0);

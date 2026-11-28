@@ -1,6 +1,6 @@
 # IIIF Annotation Parser & Relation Analyzer
 
-> **版本：v0.5.0**（GUI v0.5.0）
+> **版本：v0.5.2**（GUI v0.5.2）
 >
 > 面向 IIIF / SAS 标注的**解析、区域 URL、视觉关系分析**工具集。与 `IIIF Service Workbench`（服务控制台）分开维护：本目录只处理“标注数据”，不负责启动图像服务或 SAS。
 
@@ -86,18 +86,21 @@ python annotation_relations.py --self-test
 
 ### 4. 图形界面
 
+> 任务栏图标：IIIF 官方 logo + 右下角饼图徽章，用于与 IIIF Service Workbench（云朵徽章）区分。
+
 1. 先启动 IIIF 图像服务（默认 8182，属于 `IIIF Service Workbench`）；
 2. 双击 `IIIF标注关系分析器.exe`；
 3. 选择标注 JSON，程序自动读出 Manifest URL；本地服务从 URL 推导图像服务，托管服务（如 Internet Archive）读取 Manifest 的 `resource.service.@id` 自动填入；
 4. 点【检测】确认服务在线；
 5. 可先点【运行环境自检】检查 Python/Pillow、内核文件、输出目录与 IIIF 服务；
-6. 点【开始分析】。
+6. 参数区可调邻近阈值、**方位截断**（默认 2.5×较小框等效边长）、包含容差；
+7. 点【开始分析】。
 
 默认输出到「文档\IIIF关系分析结果\<文件名>\」：
 
 | 文件 | 内容 |
 |---|---|
-| `*.relations.html` | 交互关系图（缩放、过滤、悬停高亮、包含树、方位列表） |
+| `*.relations.html` | 交互关系图（缩放、过滤、悬停高亮、包含树、方位列表；过滤栏随「拓扑 / 方位」标签页切换） |
 | `*.relations.png` | 静态出版图（底图从图像服务获取） |
 | `*.relations.csv` | 中文长表：`关系维度`（拓扑/方位）、关系、标注项1/2、xywh、URL、方位/反向方位 |
 | `*.relations.json` | 完整结构：标注、`topology`（拓扑）、`directions`（方位）、树、统计、参数 |
@@ -106,7 +109,9 @@ python annotation_relations.py --self-test
 
 > 程序**不启动**图像服务，只检测；服务离线时拒绝分析，避免误连非本机 IIIF。
 
-> GUI 的 HTTP 探测由 Python 执行，会继承系统/环境代理；访问 Internet Archive 等托管服务时请确认代理可用。PNG 默认按图像大小自动选图：小图原图、大图 2000px 宽，可用 `--image-width` 覆盖。
+> GUI 在输出目录被 Windows/安全软件拒绝写入时，会自动回退到文档、本地应用数据或临时目录，并在自检日志中提示；
+
+GUI 的 HTTP 探测由 Python 执行，会继承系统/环境代理；访问 Internet Archive 等托管服务时请确认代理可用。PNG 默认按图像大小自动选图：小图原图、大图 2000px 宽，可用 `--image-width` 覆盖。
 
 > 界面最下方右下角保留 `Design by FuJiawei`。
 
@@ -137,7 +142,9 @@ python annotation_relations.py --self-test
 
 每条方位关系同时给出 `inverse`（反向方位），例如 A 相对 B 为 `below-right`，则 B 相对 A 为 `above-left`。中心重合时无法确定八方位，不输出。
 
-默认只提取**中心距 ≤ 8 × 较小框等效边长**的方位关系；更远的标注对不输出方位（例如两幅独立画面中的人物）。可用 `--direction-max-rel` 调整相对上限，`--direction-max-center` 设置绝对像素上限（0=不限）。被略过的对数写入 `summary.directions_skipped`。
+默认只提取**中心距 ≤ max(8px, 2.5 × 较小框等效边长)** 的方位关系；更远的标注对不输出方位（例如两幅独立画面中的人物）。可用 `--direction-max-rel` 调整相对上限，`--direction-max-center` 设置绝对像素上限（0=不限）。被略过的对数写入 `summary.directions_skipped`。
+
+注意：`near_rel` 只控制拓扑 `near` 的边框间距阈值，不控制方位。2026-11-28 用 68 条标注校准：旧默认 8× 输出 498 条方位，改为 2.5× 后输出 148 条、略过 2130 条；#13 与 #18/#25/#29 等远距对不再产生方位。论文中应同时报告 `direction_max_rel` 与 `directions_skipped`，并建议做 1.5× / 2.5× / 4.0× 敏感性。
 
 夹角以 `+x` 为 0°、y 轴向下，顺时针计算（0°=右、90°=下、180°=左、270°=上）；向量方向为 A 的中心减去 B 的中心。
 
@@ -149,14 +156,14 @@ python annotation_relations.py --self-test
 | `--near-rel` | 0.35 | 边框间距阈值：max(near_px, 0.35 × 较小框等效边长) |
 | `--near-center-rel` | 2.5 | 中心距阈值：max(near_px, 2.5 × 较小框等效边长) |
 | `--near-px` | 8 | 两个距离指标共用的绝对下限（px） |
-| `--direction-max-rel` | 8 | 方位关系中心距上限（×较小框等效边长；0=不限） |
+| `--direction-max-rel` | 2.5 | 方位关系中心距上限（×较小框等效边长，下限 near_px；0=不限） |
 | `--direction-max-center` | 0 | 方位关系中心距绝对上限（px；0=不限） |
 | `--touch-tol` | 0.5 | 相接容差（px） |
 | `--include-same` | 关 | 输出重合（重复框） |
 
 距离同时记录两个指标：**边框最近间距 gap**（两矩形边界的欧氏空隙）与**几何中心距 center**（两矩形中心点的欧氏距离）。邻近必须同时满足 gap 与 center 的阈值：这样中心近但边框远的包含/大框、以及边框近但中心远的长条框都不会被误判为邻近。
 
-阈值是研究口径，论文中应报告实际取值并做敏感性检查。方位关系默认只输出中心距不超过 8×较小框等效边长的标注对，远距对计入 `directions_skipped`。
+阈值是研究口径，论文中应报告实际取值并做敏感性检查。方位关系默认只输出中心距不超过 max(8px, 2.5×较小框等效边长) 的标注对，远距对计入 `directions_skipped`。
 
 ## GUI 部署与重编译
 

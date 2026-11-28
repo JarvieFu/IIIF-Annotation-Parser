@@ -59,10 +59,10 @@ from parse_annotation_list import (  # noqa: E402
     looks_like_annotation,
 )
 
-TOOL_VERSION = "0.5.0"
+TOOL_VERSION = "0.5.2"
 DEFAULT_NEAR_REL = 0.35
 DEFAULT_NEAR_CENTER_REL = 2.5
-DEFAULT_DIRECTION_MAX_REL = 8.0
+DEFAULT_DIRECTION_MAX_REL = 2.5
 DEFAULT_DIRECTION_MAX_CENTER = 0.0
 DEFAULT_NEAR_PX = 8.0
 DEFAULT_TOUCH_TOL = 0.5
@@ -77,8 +77,8 @@ REL_CN = {
     "touches": "相接",
     "near": "邻近",
 }
-DIR_ORDER = ["above", "above-right", "right", "below-right",
-             "below", "below-left", "left", "above-left"]
+DIR_ORDER = ["above", "below", "left", "right",
+             "above-left", "above-right", "below-left", "below-right"]
 DIR_CN = {
     "right": "右",
     "below-right": "右下",
@@ -257,7 +257,7 @@ class Config:
                 "接触容差 {:g}px").format(
                     self.contain_tol, self.near_px, self.near_rel,
                     self.near_px, self.near_center_rel,
-                    self.direction_max_rel, self.touch_tol)
+                    self.near_px, self.direction_max_rel, self.touch_tol)
 
 
 def classify(a: Rect, b: Rect, cfg: Config):
@@ -707,8 +707,10 @@ def build_group(uri, records, cfg: Config, canvas_size=None):
             ref = min(math.sqrt(a["_rect"].area), math.sqrt(b["_rect"].area))
             normalized_center = center_distance / ref if ref > 0 else 0.0
             too_far = False
-            if cfg.direction_max_rel > 0 and normalized_center > cfg.direction_max_rel:
-                too_far = True
+            if cfg.direction_max_rel > 0:
+                direction_limit = max(cfg.near_px, cfg.direction_max_rel * ref)
+                if center_distance > direction_limit:
+                    too_far = True
             if cfg.direction_max_center > 0 and center_distance > cfg.direction_max_center:
                 too_far = True
             if too_far:
@@ -1655,7 +1657,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div class="side">
     <div class="panel">
       <div class="tabs">
-        <button class="tab active" data-tab="relations">关系</button>
+        <button class="tab active" data-tab="relations">拓扑</button>
         <button class="tab" data-tab="directions">方位</button>
         <button class="tab" data-tab="tree">包含树</button>
         <button class="tab" data-tab="annotations">标注</button>
@@ -1676,7 +1678,10 @@ const P = __PAYLOAD__;
 const REL_CN = {same:'重合', contains:'包含', overlaps:'交叉', touches:'相接', near:'邻近'};
 const REL_COLOR = {same:'#5b5b5b', contains:'#8e44ad', overlaps:'#d64545', touches:'#2f7fd8', near:'#e08a1e'};
 const REL_ORDER = ['contains','overlaps','touches','near','same'];
-const DIR_ORDER = ['above','above-right','right','below-right','below','below-left','left','above-left'];
+const DIR_ORDER = ['above','below','left','right','above-left','above-right','below-left','below-right'];
+let activeTab = 'relations';
+const topoFilter = new Set(REL_ORDER.filter(t => t !== 'same'));
+const dirFilter = new Set(DIR_ORDER);
 const KIND_COLOR = {transcription:'#2f7fd8', person:'#2e9e5b', thing:'#d9822b', other:'#8e44ad'};
 const DIR_CN = {right:'右','below-right':'右下',below:'下','below-left':'左下',left:'左','above-left':'左上',above:'上','above-right':'右上',same:'重合'};
 const NS = 'http://www.w3.org/2000/svg';
@@ -1782,7 +1787,7 @@ function build(){
   g.annotations.forEach(a => drawBox(a));
   buildList(); buildDirections(); buildTree(); buildTable(); buildHelp(); updateStats();
   fitContent();
-  applyFilters();
+  renderFilters(activeTab);
 }
 
 function drawBox(a){
@@ -1896,9 +1901,9 @@ function buildDirections(){
   DIR_ORDER.forEach(t => {
     const rows = ds.map((d, i) => ({d, i})).filter(o => o.d.relation === t);
     if (!rows.length) return;
-    html += `<div class="group-title"><span>${DIR_CN[t]}</span><span>${rows.length}</span></div>`;
+    html += `<div class="group-title" data-dirtype="${t}"><span>${DIR_CN[t]}</span><span>${rows.length}</span></div>`;
     rows.forEach(({d, i}) => {
-      html += `<button class="rel-item t-dir dir-item" data-dir="${i}">
+      html += `<button class="rel-item t-dir dir-item" data-dir="${i}" data-dirtype="${t}">
         <span class="rt">#${d.a} ${escapeHtml(d.a_label)} &nbsp;位于&nbsp; #${d.b} ${escapeHtml(d.b_label)} 的 ${d.relation_cn}</span>
         <span class="rm">反向：${d.inverse_cn} · 中心 dx ${fmt(d.center_dx)} / dy ${fmt(d.center_dy)}</span></button>`;
     });
@@ -2032,22 +2037,64 @@ function clearSelection(){
 
 function applyFilters(){
   const g = group();
-  const on = new Set();
-  document.querySelectorAll('#filters input:checked').forEach(c => on.add(c.dataset.type));
   g.topology.forEach((r, i) => {
-    const visible = on.has(r.type);
+    const visible = topoFilter.has(r.type);
     const e = document.querySelector(`.rel[data-r="${i}"]`);
     if (e) e.style.display = visible ? '' : 'none';
-    const item = document.querySelector(`.rel-item[data-rel="${i}"]`);
+    const item = document.querySelector(`#tab-relations .rel-item[data-rel="${i}"]`);
     if (item) item.style.display = visible ? '' : 'none';
   });
-  document.querySelectorAll('.group-title').forEach(t => {
+  document.querySelectorAll('#tab-relations .group-title').forEach(t => {
     const type = t.dataset.type;
     if (!type) return;
-    const anyVisible = [...document.querySelectorAll(`.rel-item.t-${type}`)]
+    const anyVisible = [...document.querySelectorAll(`#tab-relations .rel-item.t-${type}`)]
       .some(el => el.style.display !== 'none');
     t.style.display = anyVisible ? '' : 'none';
   });
+}
+
+function applyDirectionFilters(){
+  const g = group();
+  (g.directions || []).forEach((d, i) => {
+    const item = document.querySelector(`#tab-directions .dir-item[data-dir="${i}"]`);
+    if (item) item.style.display = dirFilter.has(d.relation) ? '' : 'none';
+  });
+  document.querySelectorAll('#tab-directions .group-title').forEach(t => {
+    const type = t.dataset.dirtype;
+    if (!type) return;
+    const anyVisible = [...document.querySelectorAll(`#tab-directions .dir-item[data-dirtype="${type}"]`)]
+      .some(el => el.style.display !== 'none');
+    t.style.display = anyVisible ? '' : 'none';
+  });
+}
+
+function renderFilters(tab){
+  const filters = document.getElementById('filters');
+  if (!filters) return;
+  if (tab === 'relations'){
+    filters.style.display = '';
+    filters.innerHTML = REL_ORDER.map(t =>
+      `<label><input type="checkbox" data-filter-type="${t}" ${topoFilter.has(t) ? 'checked' : ''}>${REL_CN[t]}</label>`).join('');
+    filters.querySelectorAll('input').forEach(c => c.addEventListener('change', () => {
+      if (c.checked) topoFilter.add(c.dataset.filterType);
+      else topoFilter.delete(c.dataset.filterType);
+      applyFilters();
+    }));
+    applyFilters();
+  } else if (tab === 'directions'){
+    filters.style.display = '';
+    filters.innerHTML = DIR_ORDER.map(t =>
+      `<label><input type="checkbox" data-filter-type="${t}" ${dirFilter.has(t) ? 'checked' : ''}>${DIR_CN[t]}</label>`).join('');
+    filters.querySelectorAll('input').forEach(c => c.addEventListener('change', () => {
+      if (c.checked) dirFilter.add(c.dataset.filterType);
+      else dirFilter.delete(c.dataset.filterType);
+      applyDirectionFilters();
+    }));
+    applyDirectionFilters();
+  } else {
+    filters.style.display = 'none';
+    filters.innerHTML = '';
+  }
 }
 
 function initUi(){
@@ -2057,17 +2104,14 @@ function initUi(){
   sel.style.display = P.canvases.length > 1 ? '' : 'none';
   sel.addEventListener('change', () => { gi = Number(sel.value); clearSelection(); build(); });
 
-  const filters = document.getElementById('filters');
-  filters.innerHTML = REL_ORDER.filter(t => group().summary.by_topology[t] !== undefined).map(t =>
-    `<label><input type="checkbox" data-type="${t}" ${t !== 'same' ? 'checked' : ''}>${REL_CN[t]}</label>`).join('');
-  filters.querySelectorAll('input').forEach(c => c.addEventListener('change', applyFilters));
-
   document.querySelectorAll('.tab').forEach(btn => {
     btn.addEventListener('click', () => {
+      activeTab = btn.dataset.tab;
       document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
       ['relations','directions','tree','annotations','help'].forEach(name => {
-        document.getElementById('tab-' + name).style.display = name === btn.dataset.tab ? '' : 'none';
+        document.getElementById('tab-' + name).style.display = name === activeTab ? '' : 'none';
       });
+      renderFilters(activeTab);
     });
   });
 
