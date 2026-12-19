@@ -4,6 +4,8 @@
 
 ![IIIF 标注关系分析器](ui/relation-preview.png)
 
+> [打开交互式架构总览](https://jarviefu.github.io/IIIF-Annotation-Parser/architecture.html)：查看 Annotation Parser 在完整 IIIF 研究工作流中的位置（可缩放、可点击）。
+
 ## 功能
 
 - **标注解析**：OA v2 `sc:AnnotationList`、W3C v3 `AnnotationPage` / `AnnotationCollection`、单条 `Annotation`，以及 `parsed.json` / `annotations.csv`
